@@ -1,5 +1,20 @@
 # Changelog
 
+## Unreleased
+
+- **False beats from search-back on low-amplitude leads.** On leads with small QRS
+  complexes, search-back could mistake noise and P or T waves for heartbeats,
+  triggering extra detections. Search-back gating and beat candidate selection
+  were improved to filter out noise, edge artifacts, and non-QRS waves while
+  retaining genuine beats. PTB-XL (21,799 records, vote metric): records where
+  every lead matches 63.63% → 64.39%, FP 30,189 → 26,110, FN 15,403 → 14,904,
+  gross Se 99.52% → 99.54%, PPV 99.07% → 99.19%, low-amplitude leads
+  4,787 → 4,492, lockout leads 635 → 618. MIT-BIH (44 records): FP 465 → 454,
+  FN unchanged at 336, record 228 sensitivity 99.85%. PTB-XL 00876 aVF now passes
+  at 50 ms without false beats (issue #20), while a few individual leads still
+  regress or lock out (e.g. 08968 III, 03101 II) (issue #24, #28 by
+  @namandeeptripathi).
+
 ## 0.5.0
 
 Thanks to the two first-time contributors in this release:

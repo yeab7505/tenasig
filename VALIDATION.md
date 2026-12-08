@@ -14,8 +14,11 @@ are stated next to the numbers. tenasig is not a medical device.
 | | Gross Se / PPV over all leads | not run | 99.36% / 99.09% | 99.41% / 99.08% | 99.52% / 99.07% |
 | PTB-XL, old count metric | Records where all 12 leads agree | 51.77% | 55.91% | 56.71% | 58.80% |
 
-"main (unreleased)" adds the end-of-record fix for issue #1 and the search-back in the
-threshold loop against the lockout (issue #2), see below and CHANGELOG.md.
+In the summary table above, `"main (unreleased)"` shows the `0.5.0` baseline
+(the end-of-record fix for issue #1 and the search-back in the threshold loop
+for issue #2). For `"main (unreleased)"` updated by this PR ([issue #24](https://github.com/yeab7505/tenasig/issues/24)),
+see [Since v0.5.0: false beats on low-amplitude leads (issue #24)](#since-v050-false-beats-on-low-amplitude-leads-issue-24)
+below.
 
 The MIT-BIH numbers are against the database's reference beat annotations. The PTB-XL
 numbers are not: PTB-XL has no beat annotations, so its "consensus beats" are the beats
@@ -291,6 +294,72 @@ Not fixed: when the normal beats sit far below half the threshold, the search-ba
 cannot reach them (00858 V3: 5 of 24 beats, was 1; 01426 V4: still 3 of 14, its normal
 beats are at about 0.1 times the threshold set by a few huge ones). 635 leads are still
 of type "lockout", so issue #2 stays open.
+
+### Since v0.5.0: false beats on low-amplitude leads (issue #24)
+
+The PR #18 search-back in step 3a accepted any candidate above `0.5 * threshold`. On
+low-amplitude leads where `spki <= 5 * npki`, `0.5 * threshold` drops below `npki`,
+so noise and P/T-wave peaks entered `qrs`, lowered `spki`, and collapsed the
+unclamped median RR in step 3c (`_search_back`), inserting further false beats.
+
+Four targeted changes in `detect_r_peaks` and `_search_back` address this:
+
+1. Gate step 3a above `2.0 * npki` (`_SB_NPKI = 2.0`), with a lockout rescue in
+   `(npki, 2.0 * npki]` when `init.max() / median(init) > 20.0`, `spki > 3.5 * npki`,
+   and the candidate has QRS-like morphology in `cleaned` (`slope_ratio >= 0.35`,
+   `width_ratio <= 1.5`). This prevents an initial giant beat inflating `init.mean()`
+   and `npki` from locking out normal beats.
+2. Clamp the median RR lower bound in step 3c (`_search_back`) to `0.45 s`
+   (`_SB_WHOLE_RR_MIN`), blocking false-beat cascades while still recovering missed
+   beats in tachycardia up to 160 bpm.
+3. Step 2 replaces amplitude-only MWI peak spacing (`signal.find_peaks(mwi, distance=distance)`)
+   with steepness-weighted non-maximum suppression over local MWI peaks (`raw_peaks`),
+   ranking candidates within `distance` by `mwi * max_slope**2` (equivalently
+   `sqrt(mwi) * max_slope`, measured from `cleaned`). Within one refractory window,
+   a sharp low-amplitude or notched QRS outranks a slightly taller but broad P or T
+   wave in the 5–15 Hz band (resolving the `00876 AVF` P wave around `2.90 s` vs the
+   notched QRS at `3.08 s`).
+4. Step 3b applies `_T_SLOPE_WIDE` (`0.75`) instead of `_T_SLOPE` (`0.5`) solely to
+   extreme initial bandpass edge artifacts (`_T_START_WIDTH = 4.0`, triggered only when
+   `i == 0 and p < distance and not needed and w_ / w_med > _T_START_WIDTH`), removing
+   the start transient near `0.04 s` on `00876 AVF` without disturbing real initial QRS
+   candidates such as `12305 III`.
+
+PTB-XL — all 21,799 records (100 Hz, vote metric):
+
+| Metric | 0.5.0 | This PR |
+|---|---|---|
+| Every lead matches | 13,870 (63.63%) | 14,036 (64.39%) |
+| All but at most one lead match | 18,483 (84.79%) | 18,512 (84.92%) |
+| Leads matching | 246,306 (94.16%) | 246,519 (94.24%) |
+| FP | 30,189 | 26,110 |
+| FN | 15,403 | 14,904 |
+| Gross sensitivity | 99.52% | 99.54% |
+| PPV | 99.07% | 99.19% |
+| Lockout leads | 635 | 618 |
+| Low-amplitude leads | 4,787 | 4,492 |
+
+Low-amplitude leads classed as low amplitude in either run:
+- FP: 19,803 → 16,078
+- FN: 4,237 → 3,745
+- Leads with fewer errors: 2,086
+- Leads with more errors: 916
+
+MIT-BIH — 44 records, lead MLII (100,733 annotated beats, 150 ms tolerance):
+- FP: 465 → 454
+- FN: 336 (unchanged)
+- Record 228 remains at 99.85% sensitivity.
+
+Remaining regressions (`0.5.0 → this PR`, FP/FN vs consensus):
+- `08968 III`: `0/0 → 16/1`
+- `03101 II`: `0/3 → 0/16` (lockout)
+- `03550 aVL`: `0/3 → 0/12` (lockout)
+- `08438 III`: `2/0 → 11/0`
+- `15762 III`: `0/2 → 0/9` (lockout)
+
+`test_ptbxl_00876_avf_no_false_beats` (issue #20, 50 ms tolerance) now passes
+without `xfail`, and the PR #18 search-back cascade fix is guarded by
+`test_ptbxl_00876_avf_no_search_back_cascade`.
 
 ### Vote metric, v0.3.0 → v0.4.0
 
